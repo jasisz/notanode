@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "NotANode"
+
+source "Kconfig.zephyr"
+
+menu "NotANode"
+
+config MESHTASTIC_RELAY_DOWNSTREAM_PIN
+	int "Fixed six-digit downstream pairing PIN"
+	range 0 999999
+	default 123456
+	help
+	  PIN entered by a phone when it bonds with the relay. Change this for
+	  every deployed relay. It is deliberately never printed by firmware.
+
+config MESHTASTIC_RELAY_TO_RADIO_QUEUE_DEPTH
+	int "Downstream-to-upstream queue depth"
+	range 2 8
+	default 4
+
+config MESHTASTIC_RELAY_FROM_RADIO_QUEUE_DEPTH
+	int "Upstream-to-downstream queue depth"
+	range 3 8
+	default 4
+
+config MESHTASTIC_RELAY_VERBOSE_DEFAULT
+	bool "Enable verbose proxy diagnostics at boot"
+	default n
+
+endmenu

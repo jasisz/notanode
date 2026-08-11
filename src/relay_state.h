@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#ifndef RELAY_STATE_H_
+#define RELAY_STATE_H_
+
+enum relay_state {
+	RELAY_STATE_BOOT,
+	RELAY_STATE_UPSTREAM_SCANNING,
+	RELAY_STATE_UPSTREAM_CONNECTING,
+	RELAY_STATE_UPSTREAM_SECURING,
+	RELAY_STATE_UPSTREAM_DISCOVERING,
+	RELAY_STATE_UPSTREAM_SUBSCRIBING,
+	RELAY_STATE_UPSTREAM_READY,
+	RELAY_STATE_DOWNSTREAM_ADVERTISING,
+	RELAY_STATE_DOWNSTREAM_CONNECTED,
+	RELAY_STATE_BRIDGING,
+	RELAY_STATE_UPSTREAM_RECONNECTING,
+	RELAY_STATE_ERROR,
+};
+
+void relay_state_init(void);
+void relay_state_set(enum relay_state state);
+enum relay_state relay_state_get(void);
+const char *relay_state_name(enum relay_state state);
+
+#endif /* RELAY_STATE_H_ */
