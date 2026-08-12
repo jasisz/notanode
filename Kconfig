@@ -6,6 +6,33 @@ source "Kconfig.zephyr"
 
 menu "NotANode"
 
+config MESHTASTIC_RELAY_POWER_SAVING
+	bool "Use the battery-oriented radio and LED policy"
+	default n
+	help
+	  Trade discovery and reconnection latency for lower average current:
+	  request longer connection intervals, advertise slowly, scan in bounded
+	  low-duty-cycle bursts with exponential backoff, and pulse status LEDs
+	  instead of leaving them on.  This does not alter Meshtastic payloads or
+	  queue semantics.  Use battery.conf to also remove the UART console.
+
+config MESHTASTIC_RELAY_FACTORY_TARGET_NAME
+	string "Fallback upstream advertised name"
+	default ""
+	help
+	  Optional exact upstream name used only when NVS contains no target.
+	  Intended for a private battery.local.conf when the programming method
+	  erases the whole chip.  Do not commit deployment-specific values.
+
+config MESHTASTIC_RELAY_FACTORY_UPSTREAM_PIN
+	int "Fallback upstream PIN"
+	range 0 1000000
+	default 1000000
+	help
+	  Optional fallback PIN used only when NVS contains no PIN. Values 0 through
+	  999999 are valid; 1000000 disables the fallback. Put real values in an
+	  ignored battery.local.conf, never in a public build configuration.
+
 config MESHTASTIC_RELAY_DOWNSTREAM_PIN
 	int "Fixed six-digit downstream pairing PIN"
 	range 0 999999

@@ -1,0 +1,17 @@
+app:
+  address: 0x00000000
+  end_address: 0x0007a000
+  region: flash_primary
+  size: 0x0007a000
+
+settings_storage:
+  address: 0x0007a000
+  end_address: 0x00080000
+  region: flash_primary
+  size: 0x00006000
+
+sram_primary:
+  address: 0x20000000
+  end_address: 0x20010000
+  region: sram_primary
+  size: 0x00010000

@@ -120,15 +120,73 @@ west build --pristine -b nrf52dk/nrf52832 /path/to/notanode
 west flash
 ```
 
-The current build reports:
+### Battery-oriented build
+
+The default image remains the development and first-setup image. A separate
+headless profile keeps the same GATT proxy but trades discovery/reconnection
+latency for lower average current:
+
+```sh
+west build --pristine -b nrf52dk/nrf52832 /path/to/notanode \
+  -- -Dblema_EXTRA_CONF_FILE=battery.conf
+west flash
+```
+
+Configure the upstream target and PIN with the normal image first. Flashing the
+battery image does not erase the NVS settings partition, so the target, PIN,
+and BLE bonds remain available. Do not perform a full chip erase between the
+two images.
+
+Some drag-and-drop J-Link MSD firmware performs a full-chip erase despite the
+HEX file not containing the NVS address range. For that development-only case,
+create an ignored `battery.local.conf` containing a fallback identity:
+
+```text
+CONFIG_MESHTASTIC_RELAY_FACTORY_TARGET_NAME="Meshtastic_abcd"
+CONFIG_MESHTASTIC_RELAY_FACTORY_UPSTREAM_PIN=123456
+```
+
+Build with both private fragments:
+
+```sh
+west build --pristine -b nrf52dk/nrf52832 /path/to/notanode \
+  -- -Dblema_EXTRA_CONF_FILE="battery.conf;battery.local.conf"
+```
+
+The public defaults contain no target or PIN. NVS always overrides these
+fallbacks when stored configuration exists.
+
+The battery profile:
+
+- removes UART logging and the interactive shell;
+- pulses status LEDs for 20 ms instead of leaving LED1/LED2 lit;
+- uses 100–150 ms preferred connection intervals and downstream latency 4;
+- advertises every 400–500 ms;
+- scans upstream in eight-second bursts at 20% RX duty cycle, then backs off
+  from 5 to 60 seconds while the node remains absent;
+- disables periodic RSSI polling.
+
+The relay transport, buffers, security, bonds, and one-active-client policy are
+unchanged. A phone or upstream node may negotiate different legal connection
+parameters. After a long upstream outage, automatic reconnection can take up to
+about 68 seconds (the 60-second maximum sleep plus the next scan burst).
+
+The current default/debug build reports:
 
 | Region | Used | Total | Free | Used |
 |---|---:|---:|---:|---:|
-| Flash application partition | 297,072 B | 499,712 B | 202,640 B | 59.45% |
-| RAM | 57,364 B | 65,536 B | 8,172 B | 87.53% |
+| Flash application partition | 297,616 B | 499,712 B | 202,096 B | 59.56% |
+| RAM | 55,188 B | 65,536 B | 10,348 B | 84.21% |
 
-The last 24 KiB of flash is reserved for NVS settings and BLE bonds. The image
-is intended for direct flashing, not MCUboot.
+The battery image reports 226,928 B flash (45.41%) and 47,508 B RAM
+(72.49%), leaving 272,784 B flash and 18,028 B RAM. These size differences do
+not directly predict battery life; the radio/LED duty-cycle changes above are
+the important runtime savings.
+
+The last 24 KiB of flash is reserved for NVS settings and BLE bonds. Both the
+DTS overlay and `pm_static.yml` pin this partition to `0x7a000`, so default and
+battery builds use the same persistent data. The image is intended for direct
+flashing, not MCUboot.
 
 ## First setup
 
@@ -204,6 +262,11 @@ normal upstream reconnect path instead of leaving the proxy permanently busy.
 | BTN2 | Clear upstream target, PIN, and bond |
 | BTN3 | Disconnect downstream and clear downstream bonds |
 | BTN4 | Toggle verbose diagnostics |
+
+In the battery image, LEDs are event pulses rather than persistent state: LED1
+pulses on upstream search/ready transitions and LED2 on downstream connection.
+Traffic LEDs use 10 ms pulses. Buttons still perform their recovery actions,
+but the headless image has no UART feedback and BTN4 has no visible effect.
 
 ## Design constraints
 

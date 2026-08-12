@@ -14,7 +14,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
+#if defined(CONFIG_SHELL)
 #include <zephyr/shell/shell.h>
+#endif
 
 LOG_MODULE_REGISTER(notanode, LOG_LEVEL_INF);
 
@@ -56,6 +58,8 @@ static void mtu_updated(struct bt_conn *conn, uint16_t tx, uint16_t rx)
 static struct bt_gatt_cb gatt_callbacks = {
 	.att_mtu_updated = mtu_updated,
 };
+
+#if defined(CONFIG_SHELL)
 
 static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 {
@@ -299,6 +303,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(notanode_commands,
 );
 SHELL_CMD_REGISTER(notanode, &notanode_commands, "NotANode commands", NULL);
 SHELL_CMD_REGISTER(relay, &notanode_commands, "Legacy alias for NotANode commands", NULL);
+#endif /* CONFIG_SHELL */
 
 int main(void)
 {
@@ -332,6 +337,10 @@ int main(void)
 	(void)downstream_init();
 	(void)upstream_init(upstream_ready_changed);
 	(void)upstream_start();
-	LOG_INF("ready; use 'notanode status' on this UART");
+	if (IS_ENABLED(CONFIG_SHELL)) {
+		LOG_INF("ready; use 'notanode status' on this UART");
+	} else {
+		LOG_INF("ready; headless power-saving image");
+	}
 	return 0;
 }

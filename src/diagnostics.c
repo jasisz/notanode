@@ -13,7 +13,12 @@
 
 LOG_MODULE_REGISTER(relay_diag, LOG_LEVEL_INF);
 
+#if defined(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)
+#define TRAFFIC_PULSE_MS 10
+#else
 #define TRAFFIC_PULSE_MS 60
+#endif
+#define STATUS_PULSE_MS 20
 #define SEARCH_BLINK_MS 500
 
 #define LED_SPEC(alias) GPIO_DT_SPEC_GET(DT_ALIAS(alias), gpios)
@@ -38,6 +43,8 @@ static void button_work_handler(struct k_work *work);
 
 K_WORK_DELAYABLE_DEFINE(to_upstream_pulse_work, pulse_off_handler);
 K_WORK_DELAYABLE_DEFINE(to_downstream_pulse_work, pulse_off_handler);
+K_WORK_DELAYABLE_DEFINE(upstream_status_pulse_work, pulse_off_handler);
+K_WORK_DELAYABLE_DEFINE(downstream_status_pulse_work, pulse_off_handler);
 K_WORK_DELAYABLE_DEFINE(search_blink_work, search_blink_handler);
 K_WORK_DEFINE(button_work, button_work_handler);
 
@@ -54,8 +61,12 @@ static void pulse_off_handler(struct k_work *work)
 
 	if (dwork == &to_upstream_pulse_work) {
 		led_set(2, false);
-	} else {
+	} else if (dwork == &to_downstream_pulse_work) {
 		led_set(3, false);
+	} else if (dwork == &upstream_status_pulse_work) {
+		led_set(0, false);
+	} else {
+		led_set(1, false);
 	}
 }
 
@@ -147,8 +158,14 @@ void diagnostics_state_changed(enum relay_state state)
 	if (state == RELAY_STATE_UPSTREAM_SCANNING || state == RELAY_STATE_UPSTREAM_RECONNECTING ||
 	    state == RELAY_STATE_UPSTREAM_CONNECTING || state == RELAY_STATE_UPSTREAM_SECURING ||
 	    state == RELAY_STATE_UPSTREAM_DISCOVERING || state == RELAY_STATE_UPSTREAM_SUBSCRIBING) {
-		if (!upstream_ready) {
+		if (!upstream_ready && !IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)) {
 			k_work_reschedule(&search_blink_work, K_NO_WAIT);
+		}
+		if (!upstream_ready && IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING) &&
+		    (state == RELAY_STATE_UPSTREAM_SCANNING ||
+		     state == RELAY_STATE_UPSTREAM_RECONNECTING)) {
+			led_set(0, true);
+			k_work_reschedule(&upstream_status_pulse_work, K_MSEC(STATUS_PULSE_MS));
 		}
 	}
 }
@@ -159,15 +176,23 @@ void diagnostics_set_upstream_ready(bool ready)
 	if (ready) {
 		(void)k_work_cancel_delayable(&search_blink_work);
 		led_set(0, true);
+		if (IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)) {
+			k_work_reschedule(&upstream_status_pulse_work, K_MSEC(STATUS_PULSE_MS));
+		}
 	} else {
 		led_set(0, false);
-		k_work_reschedule(&search_blink_work, K_NO_WAIT);
+		if (!IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)) {
+			k_work_reschedule(&search_blink_work, K_NO_WAIT);
+		}
 	}
 }
 
 void diagnostics_set_downstream_connected(bool connected)
 {
 	led_set(1, connected);
+	if (connected && IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)) {
+		k_work_reschedule(&downstream_status_pulse_work, K_MSEC(STATUS_PULSE_MS));
+	}
 }
 
 void diagnostics_pulse_to_upstream(void)

@@ -103,8 +103,18 @@ static const struct bt_data scan_response[] = {
 	BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 };
 
+#if defined(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)
+/* 400-500 ms remains comfortably discoverable while reducing advertising
+ * events by an order of magnitude versus the development policy.
+ */
+static const struct bt_le_adv_param adv_params = BT_LE_ADV_PARAM_INIT(
+	BT_LE_ADV_OPT_CONN, 640, 800, NULL);
+static const struct bt_le_conn_param downstream_conn_params =
+	BT_LE_CONN_PARAM_INIT(80, 120, 4, 600);
+#else
 static const struct bt_le_adv_param adv_params = BT_LE_ADV_PARAM_INIT(
 	BT_LE_ADV_OPT_CONN, 32, 320, NULL);
+#endif
 
 static uint32_t downstream_app_passkey(struct bt_conn *conn)
 {
@@ -194,6 +204,12 @@ static void connected(struct bt_conn *conn, uint8_t conn_err)
 	if (err != 0) {
 		LOG_WRN("could not install downstream auth policy err=%d", err);
 	}
+#if defined(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)
+	err = bt_conn_le_param_update(conn, &downstream_conn_params);
+	if (err != 0 && err != -EALREADY) {
+		LOG_WRN("downstream eco connection parameter request failed err=%d", err);
+	}
+#endif
 	diagnostics_counter_inc(RELAY_COUNTER_DOWNSTREAM_CONNECTS);
 	diagnostics_set_downstream_connected(true);
 	proxy_set_downstream_connected(true);

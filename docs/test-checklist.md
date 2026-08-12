@@ -78,6 +78,19 @@ substitute for these tests.
   `INSUFFICIENT_RESOURCES` when full.
 - [ ] Queue several incoming entries; verify one protobuf per read and an empty
   terminal read.
+
+## Battery profile
+
+- [ ] Configure and bond with the default image, flash the battery image without
+  erasing NVS, and verify that target, PIN, and bonds were retained.
+- [ ] Verify upstream connection, official-client initialization, and normal
+  bidirectional traffic with the 100–150 ms requested intervals.
+- [ ] Verify LED1/LED2 status pulses and 10 ms traffic pulses; no LED remains on.
+- [ ] Power off upstream and observe eight-second scan bursts followed by
+  5/10/20/40/60-second backoff; return the node during both scan and sleep.
+- [ ] Confirm downstream discovery remains acceptable at 400–500 ms advertising.
+- [ ] Measure current at the DK current-measurement header with USB disconnected
+  in: upstream absent, upstream-ready advertising, and two-link bridging states.
 - [ ] Hold downstream reads until backpressure appears; verify no silent drop.
 - [ ] Inject GATT error/timeout/subscription loss and observe retry/reconnect.
 - [ ] A forced upstream GATT stall increments `gatt_timeouts` exactly once;

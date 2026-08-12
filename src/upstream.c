@@ -22,6 +22,9 @@ LOG_MODULE_REGISTER(relay_upstream, LOG_LEVEL_INF);
 
 #define RECONNECT_DELAY_MS 2000
 #define RSSI_INTERVAL_SECONDS 10
+#define ECO_SCAN_BURST_MS 8000
+#define ECO_SCAN_BACKOFF_INITIAL_MS 5000
+#define ECO_SCAN_BACKOFF_MAX_MS 60000
 
 enum discovery_stage {
 	DISCOVERY_IDLE,
@@ -72,19 +75,29 @@ static bool auth_overlay_installed;
 static bool live_rssi_available;
 static int8_t last_rssi;
 static uint32_t reconnect_attempts;
+static uint32_t scan_backoff_ms = ECO_SCAN_BACKOFF_INITIAL_MS;
 
 static void scan_work_handler(struct k_work *work);
+static void scan_stop_work_handler(struct k_work *work);
 static void connect_work_handler(struct k_work *work);
 static void security_work_handler(struct k_work *work);
 static void discovery_work_handler(struct k_work *work);
 static void rssi_work_handler(struct k_work *work);
 K_WORK_DELAYABLE_DEFINE(scan_work, scan_work_handler);
+K_WORK_DELAYABLE_DEFINE(scan_stop_work, scan_stop_work_handler);
 K_WORK_DEFINE(connect_work, connect_work_handler);
 K_WORK_DELAYABLE_DEFINE(security_work, security_work_handler);
 K_WORK_DELAYABLE_DEFINE(discovery_work, discovery_work_handler);
 K_WORK_DELAYABLE_DEFINE(rssi_work, rssi_work_handler);
 
+#if defined(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)
+/* 100-150 ms.  The relay is the central on this link, so slave latency would
+ * primarily save power at the stock node rather than at NotANode.
+ */
+static const struct bt_le_conn_param upstream_conn_params = BT_LE_CONN_PARAM_INIT(80, 120, 0, 600);
+#else
 static const struct bt_le_conn_param upstream_conn_params = BT_LE_CONN_PARAM_INIT(24, 40, 0, 600);
+#endif
 
 static void set_ready(bool value)
 {
@@ -180,21 +193,35 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 
 	pending_target = *addr;
 	pending_target_valid = true;
+	scan_backoff_ms = ECO_SCAN_BACKOFF_INITIAL_MS;
 	last_rssi = rssi;
 	(void)bt_le_scan_stop();
 	scanning = false;
+	(void)k_work_cancel_delayable(&scan_stop_work);
 	LOG_INF("configured upstream target found RSSI=%d", rssi);
 	k_work_submit(&connect_work);
 }
 
 static void scan_work_handler(struct k_work *work)
 {
+#if defined(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)
+	/* Active scanning is retained for exact-name targeting, but the radio is
+	 * in RX for only 20% of each scan interval instead of 50% continuously.
+	 */
+	static const struct bt_le_scan_param scan_params = {
+		.type = BT_LE_SCAN_TYPE_ACTIVE,
+		.options = BT_LE_SCAN_OPT_NONE,
+		.interval = 0x00a0, /* 100 ms */
+		.window = 0x0020,   /*  20 ms */
+	};
+#else
 	static const struct bt_le_scan_param scan_params = {
 		.type = BT_LE_SCAN_TYPE_ACTIVE,
 		.options = BT_LE_SCAN_OPT_NONE,
 		.interval = 0x0060,
 		.window = 0x0030,
 	};
+#endif
 	const struct relay_config *config = storage_config();
 	int err;
 
@@ -216,6 +243,28 @@ static void scan_work_handler(struct k_work *work)
 	LOG_INF("scan start target-address=%s target-name=%s",
 		config->target_valid ? "configured" : "unset",
 		config->target_name[0] != '\0' ? config->target_name : "unset");
+#if defined(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)
+	k_work_reschedule(&scan_stop_work, K_MSEC(ECO_SCAN_BURST_MS));
+#endif
+}
+
+static void scan_stop_work_handler(struct k_work *work)
+{
+	uint32_t delay_ms;
+
+	ARG_UNUSED(work);
+	if (!IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING) || !scanning ||
+	    upstream_conn != NULL) {
+		return;
+	}
+
+	(void)bt_le_scan_stop();
+	scanning = false;
+	reconnect_attempts++;
+	delay_ms = scan_backoff_ms;
+	scan_backoff_ms = MIN(scan_backoff_ms * 2U, ECO_SCAN_BACKOFF_MAX_MS);
+	LOG_INF("scan burst ended; sleeping %u ms before retry", delay_ms);
+	k_work_reschedule(&scan_work, K_MSEC(delay_ms));
 }
 
 static void connect_work_handler(struct k_work *work)
@@ -455,9 +504,12 @@ static void subscribed(struct bt_conn *conn, uint8_t err,
 		return;
 	}
 	reconnect_attempts = 0U;
+	scan_backoff_ms = ECO_SCAN_BACKOFF_INITIAL_MS;
 	LOG_INF("notification subscription ready");
 	set_ready(true);
-	k_work_reschedule(&rssi_work, K_SECONDS(RSSI_INTERVAL_SECONDS));
+	if (!IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)) {
+		k_work_reschedule(&rssi_work, K_SECONDS(RSSI_INTERVAL_SECONDS));
+	}
 }
 
 static void discovery_work_handler(struct k_work *work)
@@ -563,6 +615,7 @@ static void connected(struct bt_conn *conn, uint8_t conn_err)
 		k_work_reschedule(&scan_work, K_MSEC(RECONNECT_DELAY_MS));
 		return;
 	}
+	(void)k_work_cancel_delayable(&scan_stop_work);
 
 	diagnostics_counter_inc(RELAY_COUNTER_UPSTREAM_CONNECTS);
 	LOG_INF("connected %s", addr);
@@ -583,6 +636,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	}
 	LOG_INF("disconnected reason=0x%02x", reason);
 	set_ready(false);
+	(void)k_work_cancel_delayable(&scan_stop_work);
 	(void)k_work_cancel_delayable(&security_work);
 	diagnostics_counter_inc(RELAY_COUNTER_UPSTREAM_DISCONNECTS);
 	bt_conn_unref(upstream_conn);
@@ -595,6 +649,7 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	auth_overlay_installed = false;
 	live_rssi_available = false;
 	reconnect_attempts++;
+	scan_backoff_ms = ECO_SCAN_BACKOFF_INITIAL_MS;
 	relay_state_set(RELAY_STATE_UPSTREAM_RECONNECTING);
 	k_work_reschedule(&scan_work, K_MSEC(RECONNECT_DELAY_MS));
 }
@@ -727,7 +782,9 @@ static void rssi_work_handler(struct k_work *work)
 		LOG_INF("upstream RSSI(last-scan)=%d dBm MTU=%u", last_rssi,
 			bt_gatt_get_mtu(upstream_conn));
 	}
-	k_work_reschedule(&rssi_work, K_SECONDS(RSSI_INTERVAL_SECONDS));
+	if (!IS_ENABLED(CONFIG_MESHTASTIC_RELAY_POWER_SAVING)) {
+		k_work_reschedule(&rssi_work, K_SECONDS(RSSI_INTERVAL_SECONDS));
+	}
 }
 
 int upstream_init(upstream_ready_cb_t ready_cb)
@@ -738,6 +795,7 @@ int upstream_init(upstream_ready_cb_t ready_cb)
 
 int upstream_start(void)
 {
+	scan_backoff_ms = ECO_SCAN_BACKOFF_INITIAL_MS;
 	k_work_reschedule(&scan_work, K_NO_WAIT);
 	return 0;
 }
@@ -749,6 +807,8 @@ void upstream_force_reconnect(void)
 		(void)bt_le_scan_stop();
 		scanning = false;
 	}
+	(void)k_work_cancel_delayable(&scan_stop_work);
+	scan_backoff_ms = ECO_SCAN_BACKOFF_INITIAL_MS;
 	if (upstream_conn != NULL) {
 		(void)bt_conn_disconnect(upstream_conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 	} else {
