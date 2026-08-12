@@ -124,8 +124,8 @@ The current build reports:
 
 | Region | Used | Total | Free | Used |
 |---|---:|---:|---:|---:|
-| Flash application partition | 296,136 B | 499,712 B | 203,576 B | 59.26% |
-| RAM | 57,300 B | 65,536 B | 8,236 B | 87.43% |
+| Flash application partition | 297,072 B | 499,712 B | 202,640 B | 59.45% |
+| RAM | 57,364 B | 65,536 B | 8,172 B | 87.53% |
 
 The last 24 KiB of flash is reserved for NVS settings and BLE bonds. The image
 is intended for direct flashing, not MCUboot.
@@ -179,11 +179,17 @@ notanode clear-upstream-bond
 notanode clear-downstream-bonds
 notanode verbose on|off
 notanode stats [reset]
+notanode stacks
 ```
 
 `relay` remains available as a legacy alias. Verbose mode hex-dumps PhoneAPI
 frames for development; default logs never print pairing keys or the configured
 PIN.
+
+`notanode stacks` reports each thread's high-water mark and the lowest observed
+headroom. An upstream `ToRadio` write or `FromRadio` read that does not complete
+within 10 seconds is logged, counted as `gatt_timeouts`, and recovered by the
+normal upstream reconnect path instead of leaving the proxy permanently busy.
 
 ## LEDs and buttons
 

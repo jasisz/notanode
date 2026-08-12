@@ -54,6 +54,11 @@ Both FIFOs and all active GATT buffers are static. Session teardown purges both
 queues so the next downstream owner starts a clean transport session. Counters
 and logs expose rejection, overflow, malformed length, retry, and GATT failure.
 
+Each hot-path upstream GATT read/write owns a 10-second transaction watchdog.
+The BLE callback and watchdog atomically compete to complete the operation, so
+a boundary race cannot complete it twice. A timeout invalidates the session and
+uses the normal upstream disconnect/reconnect path; late callbacks are ignored.
+
 ## Recovery and security
 
 Upstream and downstream bonds share Zephyr's identity store but are managed
@@ -65,3 +70,7 @@ All downstream proxy attributes require authenticated access. Upstream requests
 L2 and lets the stock node's AuthReq select PIN/MITM, preserving compatibility
 with Zephyr's treatment of nRF52 LE Legacy Passkey. No pairing material is
 logged. BTN2 and BTN3 provide separate recovery paths.
+
+Zephyr stack watermarking is enabled in this development build. `notanode
+stacks` exposes per-thread used space and remaining headroom over UART so stack
+sizes can be tightened from measurements rather than guesses.

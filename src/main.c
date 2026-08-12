@@ -222,6 +222,7 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 		[RELAY_COUNTER_FROMNUM_NOTIFICATIONS] = "from_num_notifications",
 		[RELAY_COUNTER_FORWARD_ERRORS] = "forward_errors",
 		[RELAY_COUNTER_QUEUE_OVERFLOWS] = "queue_overflows",
+		[RELAY_COUNTER_GATT_TIMEOUTS] = "gatt_timeouts",
 	};
 
 	if (argc == 2 && strcmp(argv[1], "reset") == 0) {
@@ -231,6 +232,53 @@ static int cmd_stats(const struct shell *sh, size_t argc, char **argv)
 	}
 	for (size_t i = 0; i < ARRAY_SIZE(names); ++i) {
 		shell_print(sh, "%s: %ld", names[i], (long)diagnostics_counter_get(i));
+	}
+	return 0;
+}
+
+struct stack_report_context {
+	const struct shell *sh;
+	size_t lowest_headroom;
+	const char *lowest_name;
+	bool found;
+};
+
+static void report_thread_stack(const struct k_thread *thread, void *user_data)
+{
+	struct stack_report_context *context = user_data;
+	const char *name = k_thread_name_get((k_tid_t)thread);
+	size_t size = thread->stack_info.size;
+	size_t unused;
+	int err;
+
+	err = k_thread_stack_space_get(thread, &unused);
+	if (err != 0) {
+		shell_warn(context->sh, "%-20s unavailable (%d)",
+			   name != NULL ? name : "unnamed", err);
+		return;
+	}
+	shell_print(context->sh, "%-20s used %4zu / %4zu B (%2zu%%), headroom %4zu B",
+		    name != NULL ? name : "unnamed", size - unused, size,
+		    ((size - unused) * 100U) / size, unused);
+	if (!context->found || unused < context->lowest_headroom) {
+		context->found = true;
+		context->lowest_headroom = unused;
+		context->lowest_name = name != NULL ? name : "unnamed";
+	}
+}
+
+static int cmd_stacks(const struct shell *sh, size_t argc, char **argv)
+{
+	struct stack_report_context context = {
+		.sh = sh,
+	};
+
+	ARG_UNUSED(argc);
+	ARG_UNUSED(argv);
+	k_thread_foreach_unlocked(report_thread_stack, &context);
+	if (context.found) {
+		shell_print(sh, "lowest headroom: %s (%zu B)", context.lowest_name,
+			    context.lowest_headroom);
 	}
 	return 0;
 }
@@ -246,6 +294,7 @@ SHELL_STATIC_SUBCMD_SET_CREATE(notanode_commands,
 	SHELL_CMD(clear-downstream-bonds, NULL, "Clear all remembered downstream clients", cmd_clear_downstream),
 	SHELL_CMD_ARG(verbose, NULL, "on|off", cmd_verbose, 2, 0),
 	SHELL_CMD_ARG(stats, NULL, "[reset]", cmd_stats, 1, 1),
+	SHELL_CMD(stacks, NULL, "Show thread stack high-water marks", cmd_stacks),
 	SHELL_SUBCMD_SET_END
 );
 SHELL_CMD_REGISTER(notanode, &notanode_commands, "NotANode commands", NULL);

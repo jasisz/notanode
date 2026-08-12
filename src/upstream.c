@@ -837,3 +837,21 @@ int upstream_read_from_radio(upstream_read_done_cb_t cb)
 	}
 	return err;
 }
+
+void upstream_cancel_pending_io(void)
+{
+	/* Cancellation preserves Zephyr's normal callback contract. The proxy has
+	 * already claimed a timeout before calling this, so the simulated ATT error
+	 * callback only releases the upstream-side callback pointer and cannot
+	 * complete or dequeue the proxy transaction a second time.
+	 */
+	if (upstream_conn == NULL) {
+		return;
+	}
+	if (write_done_cb != NULL) {
+		bt_gatt_cancel(upstream_conn, &write_params);
+	}
+	if (read_done_cb != NULL) {
+		bt_gatt_cancel(upstream_conn, &read_params);
+	}
+}

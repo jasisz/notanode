@@ -18,6 +18,12 @@ LOG_MODULE_REGISTER(relay_proxy, LOG_LEVEL_INF);
 #define IO_RETRY_LIMIT 3U
 #define IO_RETRY_DELAY_MS 150
 
+enum proxy_io_operation {
+	PROXY_IO_NONE,
+	PROXY_IO_TO_RADIO_WRITE,
+	PROXY_IO_FROM_RADIO_READ,
+};
+
 K_MSGQ_DEFINE(to_radio_queue, sizeof(struct meshtastic_frame),
 	      CONFIG_MESHTASTIC_RELAY_TO_RADIO_QUEUE_DEPTH, 4);
 K_MSGQ_DEFINE(from_radio_queue, sizeof(struct meshtastic_frame),
@@ -34,12 +40,15 @@ static atomic_t drain_requested;
 static atomic_t generation;
 static atomic_t notify_fromnum_pending;
 static atomic_t pending_upstream_fromnum;
-static atomic_val_t io_generation;
+static atomic_t io_generation;
+static atomic_t io_operation;
 static uint8_t write_retries;
 static uint8_t read_retries;
 
 static void proxy_work_handler(struct k_work *work);
+static void io_watchdog_handler(struct k_work *work);
 K_WORK_DELAYABLE_DEFINE(proxy_work, proxy_work_handler);
+K_WORK_DELAYABLE_DEFINE(io_watchdog_work, io_watchdog_handler);
 
 static void schedule_proxy(k_timeout_t delay)
 {
@@ -48,6 +57,15 @@ static void schedule_proxy(k_timeout_t delay)
 
 static void reset_queues(void)
 {
+	/* A downstream session can disappear while its last upstream ATT request
+	 * is still pending. Keep that request's watchdog armed until its callback
+	 * releases io_busy; otherwise a missing callback could wedge the next
+	 * downstream session. Upstream teardown clears io_busy before coming here.
+	 */
+	if (atomic_get(&io_busy) == 0) {
+		(void)k_work_cancel_delayable(&io_watchdog_work);
+		atomic_set(&io_operation, PROXY_IO_NONE);
+	}
 	k_msgq_purge(&to_radio_queue);
 	k_msgq_purge(&from_radio_queue);
 	k_mutex_lock(&read_lock, K_FOREVER);
@@ -61,12 +79,66 @@ static void reset_queues(void)
 	read_retries = 0U;
 }
 
+static const char *io_operation_name(enum proxy_io_operation operation)
+{
+	switch (operation) {
+	case PROXY_IO_TO_RADIO_WRITE:
+		return "ToRadio write";
+	case PROXY_IO_FROM_RADIO_READ:
+		return "FromRadio read";
+	default:
+		return "unknown";
+	}
+}
+
+static void arm_io_watchdog(enum proxy_io_operation operation)
+{
+	atomic_set(&io_operation, operation);
+	k_work_reschedule(&io_watchdog_work,
+			  K_MSEC(CONFIG_MESHTASTIC_RELAY_GATT_TIMEOUT_MS));
+}
+
+static bool claim_io_completion(void)
+{
+	if (!atomic_cas(&io_busy, 1, 0)) {
+		return false;
+	}
+	(void)k_work_cancel_delayable(&io_watchdog_work);
+	atomic_set(&io_operation, PROXY_IO_NONE);
+	return true;
+}
+
+static void io_watchdog_handler(struct k_work *work)
+{
+	enum proxy_io_operation timed_out_operation = atomic_get(&io_operation);
+
+	ARG_UNUSED(work);
+	if (!atomic_cas(&io_busy, 1, 0)) {
+		return;
+	}
+	/* Own the completion before invalidating the generation. A late BLE
+	 * callback will then observe io_busy=0 and cannot complete the request a
+	 * second time while the disconnect tears down its ATT transaction.
+	 */
+	atomic_inc(&generation);
+	atomic_set(&io_operation, PROXY_IO_NONE);
+	diagnostics_counter_inc(RELAY_COUNTER_FORWARD_ERRORS);
+	diagnostics_counter_inc(RELAY_COUNTER_GATT_TIMEOUTS);
+	LOG_ERR("upstream %s timed out after %u ms; reconnecting",
+		io_operation_name(timed_out_operation),
+		CONFIG_MESHTASTIC_RELAY_GATT_TIMEOUT_MS);
+	upstream_cancel_pending_io();
+	upstream_force_reconnect();
+}
+
 static void write_complete(int err)
 {
 	struct meshtastic_frame discarded;
 
-	atomic_clear(&io_busy);
-	if (io_generation != atomic_get(&generation)) {
+	if (!claim_io_completion()) {
+		return;
+	}
+	if (atomic_get(&io_generation) != atomic_get(&generation)) {
 		schedule_proxy(K_NO_WAIT);
 		return;
 	}
@@ -99,8 +171,10 @@ static void read_complete(int err, const uint8_t *data, size_t len)
 	struct meshtastic_frame frame;
 	bool queue_was_empty;
 
-	atomic_clear(&io_busy);
-	if (io_generation != atomic_get(&generation)) {
+	if (!claim_io_completion()) {
+		return;
+	}
+	if (atomic_get(&io_generation) != atomic_get(&generation)) {
 		schedule_proxy(K_NO_WAIT);
 		return;
 	}
@@ -171,14 +245,18 @@ static void proxy_work_handler(struct k_work *work)
 		return;
 	}
 
-	io_generation = atomic_get(&generation);
+	atomic_set(&io_generation, atomic_get(&generation));
 	if (k_msgq_peek(&to_radio_queue, &current_tx) == 0) {
 		if (diagnostics_verbose()) {
 			LOG_HEXDUMP_INF(current_tx.data, current_tx.len, "ToRadio");
 		}
+		/* Arm before submitting: a fast callback must never win between a
+		 * successful submit and a later watchdog arm, which would leave a stale
+		 * timeout capable of disconnecting a healthy session.
+		 */
+		arm_io_watchdog(PROXY_IO_TO_RADIO_WRITE);
 		err = upstream_write_to_radio(current_tx.data, current_tx.len, write_complete);
 		if (err != 0) {
-			atomic_clear(&io_busy);
 			write_complete(err);
 		}
 		return;
@@ -186,9 +264,9 @@ static void proxy_work_handler(struct k_work *work)
 
 	if (atomic_get(&drain_requested) != 0 &&
 	    k_msgq_num_free_get(&from_radio_queue) > 0U) {
+		arm_io_watchdog(PROXY_IO_FROM_RADIO_READ);
 		err = upstream_read_from_radio(read_complete);
 		if (err != 0) {
-			atomic_clear(&io_busy);
 			read_complete(err, NULL, 0U);
 		}
 		return;

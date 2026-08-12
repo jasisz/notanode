@@ -80,6 +80,8 @@ substitute for these tests.
   terminal read.
 - [ ] Hold downstream reads until backpressure appears; verify no silent drop.
 - [ ] Inject GATT error/timeout/subscription loss and observe retry/reconnect.
+- [ ] A forced upstream GATT stall increments `gatt_timeouts` exactly once;
+  late completion does not forward or dequeue a frame twice.
 - [ ] Attempt zero, malformed `FromNum`, and greater-than-512 values; verify
   explicit error logging/ATT rejection.
 
@@ -89,5 +91,7 @@ substitute for these tests.
 - [ ] `downstream_connects/disconnects` match observed links.
 - [ ] Forward counters match sent/received test frames.
 - [ ] `queue_overflows` and `forward_errors` are zero in nominal tests.
+- [ ] After representative traffic, `notanode stacks` reports nonzero headroom
+  for every thread; record the lowest value and thread name.
 - [ ] Final flash/RAM report is captured for the exact tested build.
 - [ ] All Definition-of-Done physical tests have evidence attached.

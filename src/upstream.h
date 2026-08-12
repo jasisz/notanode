@@ -21,5 +21,6 @@ uint16_t upstream_mtu(void);
 int8_t upstream_last_rssi(void);
 int upstream_write_to_radio(const uint8_t *data, size_t len, upstream_write_done_cb_t cb);
 int upstream_read_from_radio(upstream_read_done_cb_t cb);
+void upstream_cancel_pending_io(void);
 
 #endif /* UPSTREAM_H_ */

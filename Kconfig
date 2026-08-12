@@ -24,6 +24,15 @@ config MESHTASTIC_RELAY_FROM_RADIO_QUEUE_DEPTH
 	range 3 8
 	default 4
 
+config MESHTASTIC_RELAY_GATT_TIMEOUT_MS
+	int "Upstream GATT transaction timeout (milliseconds)"
+	range 1000 30000
+	default 10000
+	help
+	  Maximum time allowed for one upstream ToRadio write or FromRadio read.
+	  Expiry is treated as a stuck BLE session: the request is abandoned and
+	  the existing upstream reconnect path recovers both links.
+
 config MESHTASTIC_RELAY_VERBOSE_DEFAULT
 	bool "Enable verbose proxy diagnostics at boot"
 	default n
